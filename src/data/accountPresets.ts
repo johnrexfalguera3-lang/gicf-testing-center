@@ -26,14 +26,6 @@ export const ACCOUNT_DIRECTORY: Record<string, AccountDirectoryEntry> = {
     lobLabel: 'General',
     isRecruitment: false,
   },
-  COLLECTIONS: {
-    code: 'COLLECTIONS',
-    accountName: 'Collections',
-    trainerName: 'Trainer Collections',
-    trainerEmail: 'trainer_collections@gicf.ph',
-    lobLabel: 'General',
-    isRecruitment: false,
-  },
   HEALTHWAY: {
     code: 'HEALTHWAY',
     accountName: 'Healthway',
@@ -47,14 +39,6 @@ export const ACCOUNT_DIRECTORY: Record<string, AccountDirectoryEntry> = {
     accountName: 'Lazada PSC',
     trainerName: 'Lazada PSC Trainer',
     trainerEmail: 'trainer_laz-psc@gicf.ph',
-    lobLabel: 'General',
-    isRecruitment: false,
-  },
-  MIRAVIA: {
-    code: 'MIRAVIA',
-    accountName: 'Miravia',
-    trainerName: 'Miravia Trainer',
-    trainerEmail: null,
     lobLabel: 'General',
     isRecruitment: false,
   },
@@ -82,14 +66,6 @@ export const ACCOUNT_DIRECTORY: Record<string, AccountDirectoryEntry> = {
     lobLabel: 'Recruitment',
     isRecruitment: true,
   },
-  TMC: {
-    code: 'TMC',
-    accountName: 'TMC',
-    trainerName: 'TMC Trainer',
-    trainerEmail: null,
-    lobLabel: 'General',
-    isRecruitment: false,
-  },
   WATSONS: {
     code: 'WATSONS',
     accountName: 'Watsons',
@@ -110,7 +86,7 @@ export const ACCOUNT_DIRECTORY: Record<string, AccountDirectoryEntry> = {
 
 function normalizeAccountCode(account: string): string {
   const cleaned = (account || 'SPAVI').trim().toUpperCase();
-  if (cleaned === 'LAZADA PSC' || cleaned === 'LAZADA-PSC') {
+  if (cleaned === 'LAZADA PSC' || cleaned === 'LAZADA-PSC' || cleaned === 'LAZ-PSC') {
     return 'LAZADA_PSC';
   }
   return cleaned;
@@ -149,10 +125,8 @@ function buildNeutralPreset(accountCode: string, displayName: string): AgentDash
 export const ACCOUNT_DASHBOARD_PRESETS: Record<string, AgentDashboardData> = {
   AMC: buildNeutralPreset('AMC', 'AMC'),
   AMBER: buildNeutralPreset('AMBER', 'Amber'),
-  COLLECTIONS: buildNeutralPreset('COLLECTIONS', 'Collections'),
   HEALTHWAY: buildNeutralPreset('HEALTHWAY', 'Healthway'),
   LAZADA_PSC: buildNeutralPreset('LAZADA_PSC', 'Lazada PSC'),
-  MIRAVIA: buildNeutralPreset('MIRAVIA', 'Miravia'),
   PHILCARE: buildNeutralPreset('PHILCARE', 'PhilCare'),
   SPAVI: {
     accountName: 'SPAVI',
@@ -208,7 +182,6 @@ export const ACCOUNT_DASHBOARD_PRESETS: Record<string, AgentDashboardData> = {
       { scenario: 'Offer & Onboarding', completed: 1 },
     ],
   },
-  TMC: buildNeutralPreset('TMC', 'TMC'),
   WATSONS: buildNeutralPreset('WATSONS', 'Watsons'),
   YAKAP: buildNeutralPreset('YAKAP', 'Yakap'),
 };
