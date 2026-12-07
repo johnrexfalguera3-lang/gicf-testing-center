@@ -10,6 +10,14 @@ export interface AccountDirectoryEntry {
 }
 
 export const ACCOUNT_DIRECTORY: Record<string, AccountDirectoryEntry> = {
+  ADMIN: {
+    code: 'ADMIN',
+    accountName: 'Admin',
+    trainerName: 'System Admin',
+    trainerEmail: null,
+    lobLabel: 'All Accounts',
+    isRecruitment: false,
+  },
   AMC: {
     code: 'AMC',
     accountName: 'AMC',
@@ -86,13 +94,23 @@ export const ACCOUNT_DIRECTORY: Record<string, AccountDirectoryEntry> = {
 
 function normalizeAccountCode(account: string): string {
   const cleaned = (account || 'SPAVI').trim().toUpperCase();
-  if (cleaned === 'LAZADA PSC' || cleaned === 'LAZADA-PSC' || cleaned === 'LAZ-PSC') {
+  if (cleaned === 'ADMIN') {
+    return 'ADMIN';
+  }
+  if (
+    cleaned === 'LAZADA PSC' ||
+    cleaned === 'LAZADA-PSC' ||
+    cleaned === 'LAZ-PSC'
+  ) {
     return 'LAZADA_PSC';
   }
   return cleaned;
 }
 
-function buildNeutralPreset(accountCode: string, displayName: string): AgentDashboardData {
+function buildNeutralPreset(
+  accountCode: string,
+  displayName: string
+): AgentDashboardData {
   return {
     accountName: displayName,
     lob: 'Voice',
@@ -123,6 +141,33 @@ function buildNeutralPreset(accountCode: string, displayName: string): AgentDash
 }
 
 export const ACCOUNT_DASHBOARD_PRESETS: Record<string, AgentDashboardData> = {
+  ADMIN: {
+    accountName: 'Admin',
+    lob: 'Voice',
+    agentName: 'Admin Overview',
+    cohortStage: 'Deployed to Production',
+    kpis: {
+      assignedDrills: 6,
+      completedSimulations: 3,
+      totalAttempts: 4,
+      activeModules: 2,
+      passedScenarios: 2,
+      needsRetake: 1,
+      avgScorePercent: 84,
+      passRatePercent: 67,
+    },
+    proficiencyTrend: [
+      { label: 'Run 1', score: 72, target: 80 },
+      { label: 'Run 2', score: 80, target: 80 },
+      { label: 'Run 3', score: 88, target: 80 },
+      { label: 'Run 4', score: 92, target: 80 },
+    ],
+    scenarioBreakdown: [
+      { scenario: 'Cross-Account Readiness', completed: 2 },
+      { scenario: 'Simulation Oversight', completed: 1 },
+      { scenario: 'User & Role Audits', completed: 1 },
+    ],
+  },
   AMC: buildNeutralPreset('AMC', 'AMC'),
   AMBER: buildNeutralPreset('AMBER', 'Amber'),
   HEALTHWAY: buildNeutralPreset('HEALTHWAY', 'Healthway'),
