@@ -23,6 +23,24 @@ function isStaffRoleValue(role: UserRole): boolean {
   return STAFF_ROLES.includes(role);
 }
 
+function normalizeSavedAccount(rawAccount: string, role: UserRole): string {
+  const cleaned = rawAccount.trim().toUpperCase();
+  if (!cleaned) {
+    return role === 'admin' ? 'ADMIN' : 'SPAVI';
+  }
+  if (cleaned === 'ADMIN') {
+    return 'ADMIN';
+  }
+  if (
+    cleaned === 'LAZ-PSC' ||
+    cleaned === 'LAZADA-PSC' ||
+    cleaned === 'LAZADA PSC'
+  ) {
+    return 'LAZADA_PSC';
+  }
+  return cleaned;
+}
+
 export const AdminUsersView: React.FC = () => {
   const [users, setUsers] = useState<ManagedProfile[]>([]);
   const [loading, setLoading] = useState(true);
@@ -63,9 +81,16 @@ export const AdminUsersView: React.FC = () => {
         if (u.id !== id) return u;
         if (field === 'role') {
           const nextRole = value as UserRole;
+          const nextAccount =
+            nextRole === 'admin' &&
+            (!u.assigned_account.trim() ||
+              u.assigned_account.trim().toUpperCase() === 'SPAVI')
+              ? 'ADMIN'
+              : u.assigned_account;
           return {
             ...u,
             role: nextRole,
+            assigned_account: nextAccount,
             cohort_stage: isStaffRoleValue(nextRole)
               ? 'regular_employee'
               : u.cohort_stage,
@@ -85,12 +110,17 @@ export const AdminUsersView: React.FC = () => {
       ? 'regular_employee'
       : user.cohort_stage;
 
+    const normalizedAccount = normalizeSavedAccount(
+      user.assigned_account,
+      user.role
+    );
+
     const { error } = await supabase
       .from('profiles')
       .update({
         full_name: user.full_name,
         role: user.role,
-        assigned_account: user.assigned_account.trim().toUpperCase(),
+        assigned_account: normalizedAccount,
         assigned_lob: user.assigned_lob,
         cohort_stage: nextCohortStage,
       })
@@ -101,7 +131,13 @@ export const AdminUsersView: React.FC = () => {
     } else {
       setUsers((prev) =>
         prev.map((u) =>
-          u.id === user.id ? { ...u, cohort_stage: nextCohortStage } : u
+          u.id === user.id
+            ? {
+                ...u,
+                assigned_account: normalizedAccount,
+                cohort_stage: nextCohortStage,
+              }
+            : u
         )
       );
       setStatusMessage(`Saved changes for ${user.email}.`);
