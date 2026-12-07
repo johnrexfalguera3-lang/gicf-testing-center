@@ -10,6 +10,14 @@ export interface AccountDirectoryEntry {
 }
 
 export const ACCOUNT_DIRECTORY: Record<string, AccountDirectoryEntry> = {
+  ADMIN: {
+    code: 'ADMIN',
+    accountName: 'Admin',
+    trainerName: 'System Admin',
+    trainerEmail: null,
+    lobLabel: 'All Accounts',
+    isRecruitment: false,
+  },
   AMC: {
     code: 'AMC',
     accountName: 'AMC',
@@ -26,14 +34,6 @@ export const ACCOUNT_DIRECTORY: Record<string, AccountDirectoryEntry> = {
     lobLabel: 'General',
     isRecruitment: false,
   },
-  COLLECTIONS: {
-    code: 'COLLECTIONS',
-    accountName: 'Collections',
-    trainerName: 'Trainer Collections',
-    trainerEmail: 'trainer_collections@gicf.ph',
-    lobLabel: 'General',
-    isRecruitment: false,
-  },
   HEALTHWAY: {
     code: 'HEALTHWAY',
     accountName: 'Healthway',
@@ -47,14 +47,6 @@ export const ACCOUNT_DIRECTORY: Record<string, AccountDirectoryEntry> = {
     accountName: 'Lazada PSC',
     trainerName: 'Lazada PSC Trainer',
     trainerEmail: 'trainer_laz-psc@gicf.ph',
-    lobLabel: 'General',
-    isRecruitment: false,
-  },
-  MIRAVIA: {
-    code: 'MIRAVIA',
-    accountName: 'Miravia',
-    trainerName: 'Miravia Trainer',
-    trainerEmail: null,
     lobLabel: 'General',
     isRecruitment: false,
   },
@@ -82,14 +74,6 @@ export const ACCOUNT_DIRECTORY: Record<string, AccountDirectoryEntry> = {
     lobLabel: 'Recruitment',
     isRecruitment: true,
   },
-  TMC: {
-    code: 'TMC',
-    accountName: 'TMC',
-    trainerName: 'TMC Trainer',
-    trainerEmail: null,
-    lobLabel: 'General',
-    isRecruitment: false,
-  },
   WATSONS: {
     code: 'WATSONS',
     accountName: 'Watsons',
@@ -110,13 +94,23 @@ export const ACCOUNT_DIRECTORY: Record<string, AccountDirectoryEntry> = {
 
 function normalizeAccountCode(account: string): string {
   const cleaned = (account || 'SPAVI').trim().toUpperCase();
-  if (cleaned === 'LAZADA PSC' || cleaned === 'LAZADA-PSC') {
+  if (cleaned === 'ADMIN') {
+    return 'ADMIN';
+  }
+  if (
+    cleaned === 'LAZADA PSC' ||
+    cleaned === 'LAZADA-PSC' ||
+    cleaned === 'LAZ-PSC'
+  ) {
     return 'LAZADA_PSC';
   }
   return cleaned;
 }
 
-function buildNeutralPreset(accountCode: string, displayName: string): AgentDashboardData {
+function buildNeutralPreset(
+  accountCode: string,
+  displayName: string
+): AgentDashboardData {
   return {
     accountName: displayName,
     lob: 'Voice',
@@ -147,12 +141,37 @@ function buildNeutralPreset(accountCode: string, displayName: string): AgentDash
 }
 
 export const ACCOUNT_DASHBOARD_PRESETS: Record<string, AgentDashboardData> = {
+  ADMIN: {
+    accountName: 'Admin',
+    lob: 'Voice',
+    agentName: 'Admin Overview',
+    cohortStage: 'Deployed to Production',
+    kpis: {
+      assignedDrills: 6,
+      completedSimulations: 3,
+      totalAttempts: 4,
+      activeModules: 2,
+      passedScenarios: 2,
+      needsRetake: 1,
+      avgScorePercent: 84,
+      passRatePercent: 67,
+    },
+    proficiencyTrend: [
+      { label: 'Run 1', score: 72, target: 80 },
+      { label: 'Run 2', score: 80, target: 80 },
+      { label: 'Run 3', score: 88, target: 80 },
+      { label: 'Run 4', score: 92, target: 80 },
+    ],
+    scenarioBreakdown: [
+      { scenario: 'Cross-Account Readiness', completed: 2 },
+      { scenario: 'Simulation Oversight', completed: 1 },
+      { scenario: 'User & Role Audits', completed: 1 },
+    ],
+  },
   AMC: buildNeutralPreset('AMC', 'AMC'),
   AMBER: buildNeutralPreset('AMBER', 'Amber'),
-  COLLECTIONS: buildNeutralPreset('COLLECTIONS', 'Collections'),
   HEALTHWAY: buildNeutralPreset('HEALTHWAY', 'Healthway'),
   LAZADA_PSC: buildNeutralPreset('LAZADA_PSC', 'Lazada PSC'),
-  MIRAVIA: buildNeutralPreset('MIRAVIA', 'Miravia'),
   PHILCARE: buildNeutralPreset('PHILCARE', 'PhilCare'),
   SPAVI: {
     accountName: 'SPAVI',
@@ -208,7 +227,6 @@ export const ACCOUNT_DASHBOARD_PRESETS: Record<string, AgentDashboardData> = {
       { scenario: 'Offer & Onboarding', completed: 1 },
     ],
   },
-  TMC: buildNeutralPreset('TMC', 'TMC'),
   WATSONS: buildNeutralPreset('WATSONS', 'Watsons'),
   YAKAP: buildNeutralPreset('YAKAP', 'Yakap'),
 };

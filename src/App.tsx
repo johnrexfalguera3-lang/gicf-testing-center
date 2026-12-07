@@ -28,12 +28,43 @@ interface UserProfile {
 const MANAGEMENT_ROLES: UserRole[] = ['trainer', 'supervisor', 'manager', 'admin'];
 const SROCI_ACADEMY_URL = 'https://sroci-academy.vercel.app';
 
+const OFFICIAL_ACCOUNT_CODES = [
+  'SROCI',
+  'HEALTHWAY',
+  'LAZADA_PSC',
+  'AMC',
+  'YAKAP',
+  'PHILCARE',
+  'AMBER',
+  'SPAVI',
+  'WATSONS',
+] as const;
+
+function normalizeAccountCode(
+  account: string,
+  fallback = 'SPAVI'
+): string {
+  const cleaned = (account || fallback).trim().toUpperCase();
+  if (cleaned === 'ADMIN') {
+    return 'ADMIN';
+  }
+  if (
+    cleaned === 'LAZ-PSC' ||
+    cleaned === 'LAZADA-PSC' ||
+    cleaned === 'LAZADA PSC'
+  ) {
+    return 'LAZADA_PSC';
+  }
+  return cleaned;
+}
+
 export default function App() {
   const [activeTab, setActiveTab] = useState<TabId>('dashboard');
   const [sessionChecked, setSessionChecked] = useState(false);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [isSigningOut, setIsSigningOut] = useState(false);
   const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [selectedAccount, setSelectedAccount] = useState<string>('ADMIN');
   const [authError, setAuthError] = useState<string | null>(null);
   const [srociSimTelemetry, setSrociSimTelemetry] =
     useState<SimulationLiveTelemetry | null>(null);
@@ -73,8 +104,9 @@ export default function App() {
 
     if (
       urlAccount &&
-      profileData.role === 'agent' &&
-      profileData.assigned_account.toUpperCase() !== urlAccount
+      profileData.role !== 'admin' &&
+      normalizeAccountCode(profileData.assigned_account) !==
+        normalizeAccountCode(urlAccount)
     ) {
       await supabase.auth.signOut();
       setAuthError(
@@ -86,7 +118,13 @@ export default function App() {
       return;
     }
 
-    setProfile(profileData as UserProfile);
+    const typedProfile = profileData as UserProfile;
+    const defaultScope =
+      typedProfile.role === 'admin' ? 'ADMIN' : 'SPAVI';
+    setProfile(typedProfile);
+    setSelectedAccount(
+      normalizeAccountCode(typedProfile.assigned_account, defaultScope)
+    );
     setIsAuthenticated(true);
     setSessionChecked(true);
   };
@@ -103,10 +141,18 @@ export default function App() {
     return () => subscription.unsubscribe();
   }, []);
 
-  const directoryEntry = getAccountDirectoryEntry(
-    profile?.assigned_account || 'SPAVI'
+  const isAdmin = profile?.role === 'admin';
+  const defaultFallback = isAdmin ? 'ADMIN' : 'SPAVI';
+  const effectiveAccountInput = isAdmin
+    ? selectedAccount
+    : profile?.assigned_account || defaultFallback;
+
+  const directoryEntry = getAccountDirectoryEntry(effectiveAccountInput);
+  const accountCode = normalizeAccountCode(
+    directoryEntry.code,
+    defaultFallback
   );
-  const accountCode = directoryEntry.code;
+
   const telemetryStorageKey = profile
     ? `sroci_sim_telemetry_${profile.id}_${accountCode}`
     : null;
@@ -144,6 +190,7 @@ export default function App() {
     await supabase.auth.signOut();
 
     setProfile(null);
+    setSelectedAccount('ADMIN');
     setIsAuthenticated(false);
     setSrociSimTelemetry(null);
     setActiveTab('dashboard');
@@ -176,7 +223,6 @@ export default function App() {
     );
   }
 
-  const isAdmin = profile.role === 'admin';
   const isManagementRole = MANAGEMENT_ROLES.includes(profile.role);
   const isStaffRole = isManagementRole;
 
@@ -188,14 +234,21 @@ export default function App() {
       : 'Voice';
 
   const isSroci = directoryEntry.isRecruitment && !isAdmin;
-  const canAccessSrociAcademy = isSroci;
+  const canAccessSrociAcademy =
+    directoryEntry.isRecruitment && profile.role === 'agent';
   const basePreset = getAccountDashboardPreset(accountCode);
 
   const sidebarSubtitle = isAdmin
-    ? 'Admin'
+    ? accountCode === 'ADMIN'
+      ? 'Admin • All Accounts'
+      : `Admin • ${directoryEntry.accountName}`
     : `${directoryEntry.accountName} • ${directoryEntry.lobLabel}`;
 
-  const modeBadgeLabel = isAdmin ? 'Admin Mode' : directoryEntry.lobLabel;
+  const modeBadgeLabel = isAdmin
+    ? accountCode === 'ADMIN'
+      ? 'Admin • All Accounts'
+      : `Admin • ${directoryEntry.accountName}`
+    : directoryEntry.lobLabel;
 
   const hasLiveSrociTelemetry =
     isSroci &&
@@ -338,7 +391,7 @@ export default function App() {
         {/* Glass Left Sidebar */}
         <aside className="w-full md:w-60 bg-white/40 backdrop-blur-xl border-b md:border-b-0 md:border-r border-white/80 flex flex-col justify-between p-4 shrink-0 md:h-full md:min-h-0 z-20">
           <div className="flex flex-col min-h-0 flex-1 overflow-hidden">
-            <div className="glass-card flex items-center gap-3 px-3.5 py-2.5 mb-5 shrink-0">
+            <div className="glass-card flex items-center gap-3 px-3.5 py-2.5 mb-4 shrink-0">
               <img
                 src="/gicf-logo.jpg"
                 alt="GICF Logo"
@@ -353,6 +406,30 @@ export default function App() {
                 </div>
               </div>
             </div>
+
+            {isAdmin && (
+              <div className="glass-card px-3 py-2.5 mb-4 shrink-0">
+                <label
+                  htmlFor="admin-account-select"
+                  className="block text-[10px] font-semibold uppercase tracking-wider text-slate-600 mb-1"
+                >
+                  Account Scope (All Accounts)
+                </label>
+                <select
+                  id="admin-account-select"
+                  value={accountCode}
+                  onChange={(e) => setSelectedAccount(e.target.value)}
+                  className="w-full rounded-lg border border-white/80 bg-white/80 px-2.5 py-1.5 text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#7e4cf6]/40 cursor-pointer"
+                >
+                  <option value="ADMIN">ADMIN (All Accounts)</option>
+                  {OFFICIAL_ACCOUNT_CODES.map((code) => (
+                    <option key={code} value={code}>
+                      {code === 'LAZADA_PSC' ? 'LAZ-PSC (Lazada PSC)' : code}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             <nav className="space-y-1.5 overflow-y-auto pr-0.5 flex-1">
               {visibleTabs.map((tab) => {
@@ -424,7 +501,9 @@ export default function App() {
                 Welcome back, {dashboardData.agentName}
                 <span className="ml-2 text-xs font-normal text-slate-600">
                   {isAdmin
-                    ? '(Admin)'
+                    ? accountCode === 'ADMIN'
+                      ? '(Admin • All Accounts)'
+                      : `(Admin • ${directoryEntry.accountName})`
                     : isStaffRole
                     ? `(${directoryEntry.accountName} • ${profile.role})`
                     : `(${directoryEntry.accountName} • ${dashboardData.cohortStage} • ${profile.role})`}
@@ -512,7 +591,11 @@ export default function App() {
             <div className="glass-card flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-[11px] font-medium text-slate-700">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="rounded-full bg-white/75 border border-white px-2.5 py-0.5 text-slate-900">
-                  {isAdmin ? 'Admin' : directoryEntry.accountName}
+                  {isAdmin
+                    ? accountCode === 'ADMIN'
+                      ? 'Admin • All Accounts'
+                      : `Admin • ${directoryEntry.accountName}`
+                    : directoryEntry.accountName}
                 </span>
                 <span className="rounded-full bg-[#7e4cf6]/15 px-2.5 py-0.5 text-purple-950">
                   {modeBadgeLabel}
