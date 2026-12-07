@@ -40,8 +40,14 @@ const OFFICIAL_ACCOUNT_CODES = [
   'WATSONS',
 ] as const;
 
-function normalizeAccountCode(account: string): string {
-  const cleaned = (account || 'SPAVI').trim().toUpperCase();
+function normalizeAccountCode(
+  account: string,
+  fallback = 'SPAVI'
+): string {
+  const cleaned = (account || fallback).trim().toUpperCase();
+  if (cleaned === 'ADMIN') {
+    return 'ADMIN';
+  }
   if (
     cleaned === 'LAZ-PSC' ||
     cleaned === 'LAZADA-PSC' ||
@@ -58,7 +64,7 @@ export default function App() {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [isSigningOut, setIsSigningOut] = useState(false);
   const [profile, setProfile] = useState<UserProfile | null>(null);
-  const [selectedAccount, setSelectedAccount] = useState<string>('SPAVI');
+  const [selectedAccount, setSelectedAccount] = useState<string>('ADMIN');
   const [authError, setAuthError] = useState<string | null>(null);
   const [srociSimTelemetry, setSrociSimTelemetry] =
     useState<SimulationLiveTelemetry | null>(null);
@@ -113,9 +119,11 @@ export default function App() {
     }
 
     const typedProfile = profileData as UserProfile;
+    const defaultScope =
+      typedProfile.role === 'admin' ? 'ADMIN' : 'SPAVI';
     setProfile(typedProfile);
     setSelectedAccount(
-      normalizeAccountCode(typedProfile.assigned_account || 'SPAVI')
+      normalizeAccountCode(typedProfile.assigned_account, defaultScope)
     );
     setIsAuthenticated(true);
     setSessionChecked(true);
@@ -134,12 +142,16 @@ export default function App() {
   }, []);
 
   const isAdmin = profile?.role === 'admin';
+  const defaultFallback = isAdmin ? 'ADMIN' : 'SPAVI';
   const effectiveAccountInput = isAdmin
     ? selectedAccount
-    : profile?.assigned_account || 'SPAVI';
+    : profile?.assigned_account || defaultFallback;
 
   const directoryEntry = getAccountDirectoryEntry(effectiveAccountInput);
-  const accountCode = normalizeAccountCode(directoryEntry.code);
+  const accountCode = normalizeAccountCode(
+    directoryEntry.code,
+    defaultFallback
+  );
 
   const telemetryStorageKey = profile
     ? `sroci_sim_telemetry_${profile.id}_${accountCode}`
@@ -178,7 +190,7 @@ export default function App() {
     await supabase.auth.signOut();
 
     setProfile(null);
-    setSelectedAccount('SPAVI');
+    setSelectedAccount('ADMIN');
     setIsAuthenticated(false);
     setSrociSimTelemetry(null);
     setActiveTab('dashboard');
@@ -227,11 +239,15 @@ export default function App() {
   const basePreset = getAccountDashboardPreset(accountCode);
 
   const sidebarSubtitle = isAdmin
-    ? `Admin • ${directoryEntry.accountName}`
+    ? accountCode === 'ADMIN'
+      ? 'Admin • All Accounts'
+      : `Admin • ${directoryEntry.accountName}`
     : `${directoryEntry.accountName} • ${directoryEntry.lobLabel}`;
 
   const modeBadgeLabel = isAdmin
-    ? `Admin • ${directoryEntry.accountName}`
+    ? accountCode === 'ADMIN'
+      ? 'Admin • All Accounts'
+      : `Admin • ${directoryEntry.accountName}`
     : directoryEntry.lobLabel;
 
   const hasLiveSrociTelemetry =
@@ -405,6 +421,7 @@ export default function App() {
                   onChange={(e) => setSelectedAccount(e.target.value)}
                   className="w-full rounded-lg border border-white/80 bg-white/80 px-2.5 py-1.5 text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#7e4cf6]/40 cursor-pointer"
                 >
+                  <option value="ADMIN">ADMIN (All Accounts)</option>
                   {OFFICIAL_ACCOUNT_CODES.map((code) => (
                     <option key={code} value={code}>
                       {code === 'LAZADA_PSC' ? 'LAZ-PSC (Lazada PSC)' : code}
@@ -484,7 +501,9 @@ export default function App() {
                 Welcome back, {dashboardData.agentName}
                 <span className="ml-2 text-xs font-normal text-slate-600">
                   {isAdmin
-                    ? `(Admin • ${directoryEntry.accountName})`
+                    ? accountCode === 'ADMIN'
+                      ? '(Admin • All Accounts)'
+                      : `(Admin • ${directoryEntry.accountName})`
                     : isStaffRole
                     ? `(${directoryEntry.accountName} • ${profile.role})`
                     : `(${directoryEntry.accountName} • ${dashboardData.cohortStage} • ${profile.role})`}
@@ -573,7 +592,9 @@ export default function App() {
               <div className="flex flex-wrap items-center gap-2">
                 <span className="rounded-full bg-white/75 border border-white px-2.5 py-0.5 text-slate-900">
                   {isAdmin
-                    ? `Admin • ${directoryEntry.accountName}`
+                    ? accountCode === 'ADMIN'
+                      ? 'Admin • All Accounts'
+                      : `Admin • ${directoryEntry.accountName}`
                     : directoryEntry.accountName}
                 </span>
                 <span className="rounded-full bg-[#7e4cf6]/15 px-2.5 py-0.5 text-purple-950">
