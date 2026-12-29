@@ -5,6 +5,12 @@ import {
   getAccountDashboardPreset,
   getAccountDirectoryEntry,
 } from './data/accountPresets';
+import {
+  SimChannel,
+  WatsonsDashboardTelemetry,
+  WatsonsSimulationAttempt,
+  summarizeWatsonsAttempts,
+} from './data/watsonsSimulations';
 import { AgentDashboardView } from './components/AgentDashboardView';
 import { SimulationsView } from './components/SimulationsView';
 import { AdminUsersView } from './components/AdminUsersView';
@@ -58,6 +64,22 @@ function normalizeAccountCode(
   return cleaned;
 }
 
+function readWatsonsTelemetryFromStorage(
+  accountCode: string
+): WatsonsDashboardTelemetry | null {
+  try {
+    const raw = window.localStorage.getItem(
+      `watsons_sim_attempts_${accountCode}`
+    );
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as WatsonsSimulationAttempt[];
+    if (!Array.isArray(parsed) || parsed.length === 0) return null;
+    return summarizeWatsonsAttempts(parsed);
+  } catch {
+    return null;
+  }
+}
+
 export default function App() {
   const [activeTab, setActiveTab] = useState<TabId>('dashboard');
   const [sessionChecked, setSessionChecked] = useState(false);
@@ -68,6 +90,11 @@ export default function App() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [srociSimTelemetry, setSrociSimTelemetry] =
     useState<SimulationLiveTelemetry | null>(null);
+  const [watsonsTelemetry, setWatsonsTelemetry] =
+    useState<WatsonsDashboardTelemetry | null>(null);
+  const [preferredSimLob, setPreferredSimLob] = useState<
+    'Voice' | 'Chat' | 'Email' | undefined
+  >(undefined);
 
   const urlAccount = new URLSearchParams(window.location.search)
     .get('account')
@@ -152,6 +179,7 @@ export default function App() {
     directoryEntry.code,
     defaultFallback
   );
+  const isWatsons = accountCode === 'WATSONS';
 
   const telemetryStorageKey = profile
     ? `sroci_sim_telemetry_${profile.id}_${accountCode}`
@@ -160,17 +188,23 @@ export default function App() {
   useEffect(() => {
     if (!telemetryStorageKey) {
       setSrociSimTelemetry(null);
-      return;
+    } else {
+      try {
+        const raw = window.localStorage.getItem(telemetryStorageKey);
+        setSrociSimTelemetry(
+          raw ? (JSON.parse(raw) as SimulationLiveTelemetry) : null
+        );
+      } catch {
+        setSrociSimTelemetry(null);
+      }
     }
-    try {
-      const raw = window.localStorage.getItem(telemetryStorageKey);
-      setSrociSimTelemetry(
-        raw ? (JSON.parse(raw) as SimulationLiveTelemetry) : null
-      );
-    } catch {
-      setSrociSimTelemetry(null);
+
+    if (isWatsons) {
+      setWatsonsTelemetry(readWatsonsTelemetryFromStorage(accountCode));
+    } else {
+      setWatsonsTelemetry(null);
     }
-  }, [telemetryStorageKey]);
+  }, [telemetryStorageKey, accountCode, isWatsons]);
 
   const handleSrociTelemetryChange = (next: SimulationLiveTelemetry) => {
     setSrociSimTelemetry(next);
@@ -193,6 +227,8 @@ export default function App() {
     setSelectedAccount('ADMIN');
     setIsAuthenticated(false);
     setSrociSimTelemetry(null);
+    setWatsonsTelemetry(null);
+    setPreferredSimLob(undefined);
     setActiveTab('dashboard');
     setIsSigningOut(false);
   };
@@ -233,6 +269,9 @@ export default function App() {
       ? 'Email'
       : 'Voice';
 
+  const effectiveSimLob: 'Voice' | 'Chat' | 'Email' =
+    preferredSimLob ?? formattedLob;
+
   const isSroci = directoryEntry.isRecruitment && !isAdmin;
   const canAccessSrociAcademy =
     directoryEntry.isRecruitment && profile.role === 'agent';
@@ -257,13 +296,22 @@ export default function App() {
       srociSimTelemetry.stageAttemptsCount > 0 ||
       srociSimTelemetry.dynamicXp > 0);
 
+  const hasLiveWatsonsTelemetry =
+    isWatsons &&
+    watsonsTelemetry !== null &&
+    watsonsTelemetry.totalAttempts > 0;
+
   const liveCompleted = hasLiveSrociTelemetry
     ? basePreset.kpis.completedSimulations +
       srociSimTelemetry!.completedStagesCount
+    : hasLiveWatsonsTelemetry
+    ? watsonsTelemetry!.completedScenarios
     : basePreset.kpis.completedSimulations;
 
   const liveAttempts = hasLiveSrociTelemetry
     ? basePreset.kpis.totalAttempts + srociSimTelemetry!.stageAttemptsCount
+    : hasLiveWatsonsTelemetry
+    ? watsonsTelemetry!.totalAttempts
     : basePreset.kpis.totalAttempts;
 
   const liveAssigned = hasLiveSrociTelemetry
@@ -271,6 +319,8 @@ export default function App() {
         basePreset.kpis.assignedDrills,
         srociSimTelemetry!.totalStagesCount
       )
+    : hasLiveWatsonsTelemetry
+    ? watsonsTelemetry!.assignedScenarios
     : basePreset.kpis.assignedDrills;
 
   const livePassed = hasLiveSrociTelemetry
@@ -279,7 +329,13 @@ export default function App() {
         basePreset.kpis.passedScenarios +
           srociSimTelemetry!.completedStagesCount
       )
+    : hasLiveWatsonsTelemetry
+    ? watsonsTelemetry!.passedAttempts
     : basePreset.kpis.passedScenarios;
+
+  const liveNeedsRetake = hasLiveWatsonsTelemetry
+    ? watsonsTelemetry!.needsFocusCount
+    : basePreset.kpis.needsRetake;
 
   const liveAvgScore =
     hasLiveSrociTelemetry && srociSimTelemetry!.completedStagesCount > 0
@@ -295,6 +351,8 @@ export default function App() {
             )
           )
         )
+      : hasLiveWatsonsTelemetry && watsonsTelemetry!.overallScore !== null
+      ? watsonsTelemetry!.overallScore
       : basePreset.kpis.avgScorePercent;
 
   const livePassRate =
@@ -306,6 +364,8 @@ export default function App() {
             Math.round((liveCompleted / liveAttempts) * 100)
           )
         )
+      : hasLiveWatsonsTelemetry
+      ? watsonsTelemetry!.passRate
       : basePreset.kpis.passRatePercent;
 
   const liveTrend =
@@ -313,6 +373,12 @@ export default function App() {
       ? basePreset.proficiencyTrend.map((point, idx, arr) =>
           idx === arr.length - 1 ? { ...point, score: liveAvgScore } : point
         )
+      : hasLiveWatsonsTelemetry && watsonsTelemetry!.trendRuns.length > 0
+      ? watsonsTelemetry!.trendRuns.map((run) => ({
+          label: run.label,
+          score: run.score,
+          target: 80,
+        }))
       : basePreset.proficiencyTrend;
 
   const liveBreakdown = hasLiveSrociTelemetry
@@ -336,6 +402,21 @@ export default function App() {
             srociSimTelemetry!.topicCounts['Walk-In & Tracker'],
         },
       ]
+    : hasLiveWatsonsTelemetry
+    ? [
+        {
+          scenario: 'Order Status',
+          completed: watsonsTelemetry!.byTopic['Order Status'],
+        },
+        {
+          scenario: 'Billing / Refund',
+          completed: watsonsTelemetry!.byTopic['Billing / Refund'],
+        },
+        {
+          scenario: 'Escalations',
+          completed: watsonsTelemetry!.byTopic['Escalations'],
+        },
+      ]
     : basePreset.scenarioBreakdown;
 
   const dashboardData: AgentDashboardData = {
@@ -353,6 +434,7 @@ export default function App() {
       completedSimulations: liveCompleted,
       totalAttempts: liveAttempts,
       passedScenarios: livePassed,
+      needsRetake: liveNeedsRetake,
       avgScorePercent: liveAvgScore,
       passRatePercent: livePassRate,
     },
@@ -378,6 +460,11 @@ export default function App() {
   const outerShellClass = 'p-2 md:p-4';
   const frameWidthClass =
     'max-w-[1720px] min-h-[calc(100vh-2rem)] md:h-[calc(100vh-2rem)]';
+
+  const handlePracticeChannel = (channel: SimChannel) => {
+    setPreferredSimLob(channel);
+    setActiveTab('simulations');
+  };
 
   return (
     <div
@@ -418,7 +505,10 @@ export default function App() {
                 <select
                   id="admin-account-select"
                   value={accountCode}
-                  onChange={(e) => setSelectedAccount(e.target.value)}
+                  onChange={(e) => {
+                    setPreferredSimLob(undefined);
+                    setSelectedAccount(e.target.value);
+                  }}
                   className="w-full rounded-lg border border-white/80 bg-white/80 px-2.5 py-1.5 text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#7e4cf6]/40 cursor-pointer"
                 >
                   <option value="ADMIN">ADMIN (All Accounts)</option>
@@ -531,8 +621,13 @@ export default function App() {
                   data={dashboardData}
                   isAdmin={isAdmin}
                   isStaffView={isStaffRole}
+                  watsonsTelemetry={watsonsTelemetry}
+                  onPracticeChannel={handlePracticeChannel}
                   onQuickAction={(action) => {
-                    if (action === 'open_simulation') setActiveTab('simulations');
+                    if (action === 'open_simulation') {
+                      setPreferredSimLob(undefined);
+                      setActiveTab('simulations');
+                    }
                   }}
                 />
               </div>
@@ -542,8 +637,9 @@ export default function App() {
               <div key="tab-simulations" className="tab-panel-animate">
                 <SimulationsView
                   accountName={accountCode}
-                  lob={formattedLob}
+                  lob={effectiveSimLob}
                   onTelemetryChange={handleSrociTelemetryChange}
+                  onWatsonsTelemetryChange={setWatsonsTelemetry}
                 />
               </div>
             )}

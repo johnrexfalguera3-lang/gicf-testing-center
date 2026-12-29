@@ -1,27 +1,211 @@
 import { useEffect, useRef, useState } from 'react';
 import { AgentDashboardData } from '../types/dashboard';
+import {
+  SimChannel,
+  WatsonsDashboardTelemetry,
+} from '../data/watsonsSimulations';
+import { WatsonsChannelProgressGrid } from './WatsonsChannelProgressGrid';
 
 interface AgentDashboardViewProps {
   data: AgentDashboardData;
   isAdmin?: boolean;
   isStaffView?: boolean;
+  watsonsTelemetry?: WatsonsDashboardTelemetry | null;
+  onPracticeChannel?: (channel: SimChannel) => void;
   onQuickAction: (
     action: 'open_simulation' | 'view_full_trend' | 'view_full_scenarios'
   ) => void;
+}
+
+interface TrendPoint {
+  label: string;
+  score: number;
+  target: number;
+  channel?: SimChannel;
+}
+
+function ProficiencyTrendLineChart({ points }: { points: TrendPoint[] }) {
+  const target = points[0]?.target ?? 80;
+
+  if (points.length === 0) {
+    return (
+      <div className="glass-card flex h-44 items-center justify-center p-4 text-xs text-slate-600">
+        No simulation runs recorded yet.
+      </div>
+    );
+  }
+
+  const width = 560;
+  const height = 176;
+  const padLeft = 38;
+  const padRight = 18;
+  const padTop = 24;
+  const padBottom = 30;
+  const plotW = width - padLeft - padRight;
+  const plotH = height - padTop - padBottom;
+
+  const toX = (i: number) =>
+    points.length === 1
+      ? padLeft + plotW / 2
+      : padLeft + (i / (points.length - 1)) * plotW;
+
+  const toY = (score: number) => {
+    const clamped = Math.max(0, Math.min(100, score));
+    return padTop + (1 - clamped / 100) * plotH;
+  };
+
+  const coords = points.map((pt, i) => ({
+    ...pt,
+    x: toX(i),
+    y: toY(pt.score),
+  }));
+
+  const linePath = coords
+    .map(
+      (c, i) => `${i === 0 ? 'M' : 'L'} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`
+    )
+    .join(' ');
+
+  const areaPath =
+    coords.length > 1
+      ? `${linePath} L ${coords[coords.length - 1].x.toFixed(1)} ${(
+          padTop + plotH
+        ).toFixed(1)} L ${coords[0].x.toFixed(1)} ${(padTop + plotH).toFixed(1)} Z`
+      : '';
+
+  const targetY = toY(target);
+
+  return (
+    <div className="glass-card p-3 sm:p-4 overflow-x-auto">
+      <svg
+        viewBox={`0 0 ${width} ${height}`}
+        className="w-full min-w-[300px] h-44 overflow-visible"
+        role="img"
+        aria-label="Proficiency trend line graph"
+      >
+        <defs>
+          <linearGradient id="watsonsTrendArea" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#7e4cf6" stopOpacity="0.28" />
+            <stop offset="100%" stopColor="#7e4cf6" stopOpacity="0.02" />
+          </linearGradient>
+        </defs>
+
+        {[0, 50, 100].map((tick) => {
+          const y = toY(tick);
+          return (
+            <g key={tick}>
+              <line
+                x1={padLeft}
+                x2={width - padRight}
+                y1={y}
+                y2={y}
+                stroke="rgba(100, 116, 139, 0.22)"
+                strokeWidth="1"
+              />
+              <text
+                x={padLeft - 8}
+                y={y + 3.5}
+                textAnchor="end"
+                fontSize="10"
+                fill="#64748b"
+              >
+                {tick}%
+              </text>
+            </g>
+          );
+        })}
+
+        <line
+          x1={padLeft}
+          x2={width - padRight}
+          y1={targetY}
+          y2={targetY}
+          stroke="#059669"
+          strokeWidth="1.5"
+          strokeDasharray="5 4"
+        />
+        <text
+          x={width - padRight}
+          y={targetY - 5}
+          textAnchor="end"
+          fontSize="10"
+          fontWeight="600"
+          fill="#047857"
+        >
+          Target {target}%
+        </text>
+
+        {areaPath && <path d={areaPath} fill="url(#watsonsTrendArea)" />}
+
+        {coords.length > 1 && (
+          <path
+            d={linePath}
+            fill="none"
+            stroke="#6b3be0"
+            strokeWidth="2.75"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        )}
+
+        {coords.map((pt, idx) => {
+          const passed = pt.score >= pt.target;
+          return (
+            <g key={`${pt.label}-${pt.channel ?? 'run'}-${idx}`}>
+              <circle
+                cx={pt.x}
+                cy={pt.y}
+                r="5"
+                fill={passed ? '#6b3be0' : '#d97706'}
+                stroke="#ffffff"
+                strokeWidth="2"
+              />
+              <text
+                x={pt.x}
+                y={pt.y - 10}
+                textAnchor="middle"
+                fontSize="11"
+                fontWeight="700"
+                fill="#0f172a"
+              >
+                {pt.score}%
+              </text>
+              <text
+                x={pt.x}
+                y={height - 6}
+                textAnchor="middle"
+                fontSize="10.5"
+                fontWeight="500"
+                fill="#334155"
+              >
+                {pt.label}
+                {pt.channel ? ` (${pt.channel[0]})` : ''}
+              </text>
+            </g>
+          );
+        })}
+      </svg>
+    </div>
+  );
 }
 
 export function AgentDashboardView({
   data,
   isAdmin = false,
   isStaffView = false,
+  watsonsTelemetry = null,
+  onPracticeChannel,
   onQuickAction,
 }: AgentDashboardViewProps) {
   const { kpis, proficiencyTrend, scenarioBreakdown } = data;
 
-  const isRecruitmentTrack = data.accountName?.trim().toUpperCase() === 'SROCI';
+  const normalizedAccount = data.accountName?.trim().toUpperCase() ?? '';
+  const isRecruitmentTrack = normalizedAccount === 'SROCI';
+  const isWatsonsTrack = normalizedAccount === 'WATSONS';
   const displayTrackLabel = isRecruitmentTrack ? 'RECRUITMENT' : data.lob;
   const hideCohortStage = isAdmin || isStaffView;
 
+  const [trendChartMode, setTrendChartMode] = useState<'line' | 'bar'>('line');
   const [hoveredPreview, setHoveredPreview] = useState<
     'trend' | 'scenarios' | null
   >(null);
@@ -49,6 +233,32 @@ export function AgentDashboardView({
   useEffect(() => {
     return () => clearHoverTimer();
   }, []);
+
+  const hasValidWatsonsChannels = Boolean(
+    watsonsTelemetry &&
+      watsonsTelemetry.byChannel &&
+      watsonsTelemetry.byChannel.Voice &&
+      watsonsTelemetry.byChannel.Chat &&
+      watsonsTelemetry.byChannel.Email
+  );
+
+  const trendItems: TrendPoint[] =
+    isWatsonsTrack &&
+    watsonsTelemetry &&
+    Array.isArray(watsonsTelemetry.trendRuns) &&
+    watsonsTelemetry.trendRuns.length > 0
+      ? watsonsTelemetry.trendRuns.map((run) => ({
+          label: run.label,
+          score: run.score,
+          target: 80,
+          channel: run.channel,
+        }))
+      : proficiencyTrend.map((point) => ({
+          label: point.label,
+          score: point.score,
+          target: point.target ?? 80,
+          channel: undefined,
+        }));
 
   const maxBreakdown = Math.max(
     ...scenarioBreakdown.map((item) => item.completed),
@@ -123,6 +333,9 @@ export function AgentDashboardView({
           </div>
           <div className="mt-2 text-xs text-slate-600">
             {kpis.totalAttempts} total attempts
+            {isWatsonsTrack && watsonsTelemetry
+              ? ` • ${watsonsTelemetry.failedAttempts ?? 0} failed`
+              : ''}
           </div>
         </div>
 
@@ -176,54 +389,97 @@ export function AgentDashboardView({
         </div>
       </div>
 
+      {/* Watsons Responsive Channel Progress (Voice / Chat / Email) */}
+      {isWatsonsTrack && watsonsTelemetry && hasValidWatsonsChannels && (
+        <WatsonsChannelProgressGrid
+          telemetry={watsonsTelemetry}
+          onPracticeChannel={onPracticeChannel}
+        />
+      )}
+
       {/* Charts & Scenario Breakdown */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         <div
           onMouseLeave={handleHoverEnd}
           className={`glass-card ${elevatedCard} lg:col-span-7 p-5 space-y-4`}
         >
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-base font-bold text-slate-900">
                 Proficiency Trend
               </h2>
               <p className="text-xs text-slate-600">
-                Recent runs vs. {proficiencyTrend[0]?.target ?? 80}% target
+                Recent runs vs. {trendItems[0]?.target ?? 80}% target
               </p>
             </div>
-            <button
-              type="button"
-              onMouseEnter={() => handleHoverStart('trend')}
-              onClick={() => onQuickAction('view_full_trend')}
-              className={`glass-btn rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-800 cursor-pointer ${btnMotion}`}
-            >
-              Details
-            </button>
+            <div className="flex items-center gap-2">
+              <div className="inline-flex rounded-xl bg-white/65 border border-white p-0.5 text-[11px] font-semibold">
+                <button
+                  type="button"
+                  onClick={() => setTrendChartMode('line')}
+                  className={`rounded-lg px-2.5 py-1 transition cursor-pointer ${
+                    trendChartMode === 'line'
+                      ? 'bg-[#7e4cf6] text-white'
+                      : 'text-slate-700 hover:text-slate-900'
+                  }`}
+                >
+                  Line
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTrendChartMode('bar')}
+                  className={`rounded-lg px-2.5 py-1 transition cursor-pointer ${
+                    trendChartMode === 'bar'
+                      ? 'bg-[#7e4cf6] text-white'
+                      : 'text-slate-700 hover:text-slate-900'
+                  }`}
+                >
+                  Bar
+                </button>
+              </div>
+              <button
+                type="button"
+                onMouseEnter={() => handleHoverStart('trend')}
+                onClick={() => onQuickAction('view_full_trend')}
+                className={`glass-btn rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-800 cursor-pointer ${btnMotion}`}
+              >
+                Details
+              </button>
+            </div>
           </div>
 
-          <div
-            className={`glass-card ${lightEdgeCard} grid grid-cols-4 gap-3 h-44 items-end p-4`}
-          >
-            {proficiencyTrend.map((point) => (
-              <div
-                key={point.label}
-                className="flex flex-col items-center justify-end h-full gap-1.5"
-              >
-                <span className="text-xs font-bold text-slate-800">
-                  {point.score}%
-                </span>
-                <div className="w-full max-w-[40px] h-24 rounded-xl bg-white/60 border border-white/85 flex items-end p-0.5 overflow-hidden shadow-[inset_0_1px_2px_rgba(255,255,255,0.9)]">
-                  <div
-                    style={{ height: `${Math.min(point.score, 100)}%` }}
-                    className="w-full rounded-lg bg-gradient-to-t from-[#6b3be0] to-[#9b72ff]"
-                  />
+          {trendChartMode === 'line' ? (
+            <ProficiencyTrendLineChart points={trendItems} />
+          ) : (
+            <div
+              className={`glass-card ${lightEdgeCard} flex flex-wrap sm:grid sm:grid-cols-4 gap-3 min-h-[11rem] items-end p-4 overflow-x-auto`}
+            >
+              {trendItems.map((point, idx) => (
+                <div
+                  key={`${point.label}-${point.channel ?? 'base'}-${idx}`}
+                  className="flex flex-col items-center justify-end h-full gap-1.5 min-w-[60px] flex-1"
+                >
+                  <span className="text-xs font-bold text-slate-800">
+                    {point.score}%
+                  </span>
+                  <div className="w-full max-w-[40px] h-24 rounded-xl bg-white/60 border border-white/85 flex items-end p-0.5 overflow-hidden shadow-[inset_0_1px_2px_rgba(255,255,255,0.9)]">
+                    <div
+                      style={{ height: `${Math.min(point.score, 100)}%` }}
+                      className={`w-full rounded-lg bg-gradient-to-t ${
+                        point.score >= point.target
+                          ? 'from-[#6b3be0] to-[#9b72ff]'
+                          : 'from-amber-500 to-amber-300'
+                      }`}
+                    />
+                  </div>
+                  <span className="text-[11px] font-medium text-slate-700 text-center">
+                    {point.label}
+                    {point.channel ? ` • ${point.channel[0]}` : ''}
+                  </span>
                 </div>
-                <span className="text-[11px] font-medium text-slate-700">
-                  {point.label}
-                </span>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
 
           <div
             className={`rounded-xl bg-white/75 border border-white px-3.5 py-2.5 text-xs text-slate-700 shadow-[inset_0_1px_1px_rgba(255,255,255,0.95)] transition-all duration-300 ease-out ${
@@ -237,9 +493,9 @@ export function AgentDashboardView({
             </span>{' '}
             Latest run reached{' '}
             <strong>
-              {proficiencyTrend[proficiencyTrend.length - 1]?.score ?? 90}%
+              {trendItems[trendItems.length - 1]?.score ?? 90}%
             </strong>{' '}
-            against the {proficiencyTrend[0]?.target ?? 80}% readiness target.
+            against the {trendItems[0]?.target ?? 80}% readiness target.
           </div>
         </div>
 

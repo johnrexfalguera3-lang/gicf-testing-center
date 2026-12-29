@@ -1,13 +1,41 @@
+import { WatsonsDashboardTelemetry } from '../data/watsonsSimulations';
+
 export type TabId =
   | 'dashboard'
   | 'simulations'
-  | 'sroci_academy'
-  | 'admin_users';
+  | 'admin_users'
+  | 'sroci_academy';
 
-export interface SidebarTab {
-  id: TabId;
+export interface DashboardKpis {
+  completedSimulations: number;
+  assignedDrills: number;
+  totalAttempts: number;
+  avgScorePercent: number;
+  passRatePercent: number;
+  passedScenarios: number;
+  activeModules: number;
+  needsRetake: number;
+}
+
+export interface ProficiencyTrendPoint {
   label: string;
-  badge?: string;
+  score: number;
+  target: number;
+}
+
+export interface ScenarioBreakdownItem {
+  scenario: string;
+  completed: number;
+}
+
+export interface AgentDashboardData {
+  accountName: string;
+  lob: 'Voice' | 'Chat' | 'Email';
+  agentName: string;
+  cohortStage: string;
+  kpis: DashboardKpis;
+  proficiencyTrend: ProficiencyTrendPoint[];
+  scenarioBreakdown: ScenarioBreakdownItem[];
 }
 
 export interface SimulationLiveTelemetry {
@@ -21,30 +49,5 @@ export interface SimulationLiveTelemetry {
     'Screening & Validation': number;
     'Walk-In & Tracker': number;
   };
-}
-
-export interface AgentDashboardData {
-  accountName: string;
-  lob: 'Voice' | 'Chat' | 'Email';
-  agentName: string;
-  cohortStage: 'New Hire' | 'Deployed to Production';
-  kpis: {
-    assignedDrills: number;
-    completedSimulations: number;
-    totalAttempts: number;
-    activeModules: number;
-    passedScenarios: number;
-    needsRetake: number;
-    avgScorePercent: number;
-    passRatePercent: number;
-  };
-  proficiencyTrend: {
-    label: string;
-    score: number;
-    target: number;
-  }[];
-  scenarioBreakdown: {
-    scenario: string;
-    completed: number;
-  }[];
+  watsons?: WatsonsDashboardTelemetry;
 }

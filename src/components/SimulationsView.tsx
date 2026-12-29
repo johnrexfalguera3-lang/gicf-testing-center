@@ -1,8 +1,24 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ChatPracticeBox } from './ChatPracticeBox';
 import { SrociRecruitmentSimBox } from './SrociRecruitmentSimBox';
+import { WatsonsVoiceCharacterSim } from './WatsonsVoiceCharacterSim';
 import { CHAT_SIMULATION_PROMPTS } from '../data/chatSimulationPrompts';
 import { SimulationLiveTelemetry } from '../types/dashboard';
+import {
+  WATSONS_CATEGORY_TAGS,
+  WATSONS_HOLD_SPIEL_SNIPPET,
+  WATSONS_PASS_THRESHOLD,
+  WATSONS_PRE_CLOSE_SNIPPET,
+  WATSONS_SCENARIOS,
+  WATSONS_TELECONSULT_SNIPPET,
+  WatsonsCategoryTag,
+  WatsonsDashboardTelemetry,
+  WatsonsSimulationAttempt,
+  LiveAttemptState,
+  createInitialWatsonsAttempt,
+  evaluateWatsonsAttempt,
+  summarizeWatsonsAttempts,
+} from '../data/watsonsSimulations';
 
 type ChannelMode = 'Voice' | 'Chat' | 'Email';
 type TopicFilter =
@@ -75,7 +91,7 @@ interface PersistedSrociSimState {
 
 interface ScenarioItem {
   id: string;
-  accountScope: 'SPAVI' | 'SROCI';
+  accountScope: 'SPAVI' | 'SROCI' | 'WATSONS';
   channel: ChannelMode;
   topic: Exclude<TopicFilter, 'All'>;
   title: string;
@@ -90,6 +106,7 @@ interface SimulationsViewProps {
   accountName: string;
   lob?: 'Voice' | 'Chat' | 'Email';
   onTelemetryChange?: (telemetry: SimulationLiveTelemetry) => void;
+  onWatsonsTelemetryChange?: (telemetry: WatsonsDashboardTelemetry) => void;
 }
 
 const SROCI_PIPELINE_STAGES: SrociStageDefinition[] = [
@@ -305,7 +322,7 @@ const SROCI_PIPELINE_STAGES: SrociStageDefinition[] = [
   },
 ];
 
-const SCENARIOS: ScenarioItem[] = [
+const BASE_SCENARIOS: ScenarioItem[] = [
   {
     id: 'voice-order-status',
     accountScope: 'SPAVI',
@@ -551,6 +568,22 @@ const SCENARIOS: ScenarioItem[] = [
   },
 ];
 
+const SCENARIOS: ScenarioItem[] = [
+  ...BASE_SCENARIOS,
+  ...WATSONS_SCENARIOS.map((w) => ({
+    id: w.id,
+    accountScope: 'WATSONS' as const,
+    channel: w.channel,
+    topic: w.topic,
+    title: w.title,
+    summary: w.summary,
+    estimatedMinutes: w.estimatedMinutes,
+    situation: w.situation,
+    responseFlow: w.responseFlow,
+    reminders: w.reminders,
+  })),
+];
+
 const DEFAULT_TRACKER_LOG: TrackerLogEntry[] = [
   { candidate: 'M. Reyes', stage: 'Prescreening', status: 'Walk-In Scheduled', updatedBy: 'SROCI' },
   { candidate: 'A. Mendoza', stage: 'Profile Validation', status: 'Endorsed', updatedBy: 'SROCI' },
@@ -606,14 +639,28 @@ function readPersistedSrociState(storageKey: string): PersistedSrociSimState | n
   }
 }
 
+function readPersistedWatsonsHistory(storageKey: string): WatsonsSimulationAttempt[] {
+  try {
+    const raw = window.localStorage.getItem(storageKey);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
 export function SimulationsView({
   accountName,
   lob,
   onTelemetryChange,
+  onWatsonsTelemetryChange,
 }: SimulationsViewProps) {
   const normalizedAccount = (accountName || 'SPAVI').trim().toUpperCase();
   const isSroci = normalizedAccount === 'SROCI';
+  const isWatsons = normalizedAccount === 'WATSONS';
   const simStorageKey = `sroci_simulations_state_${normalizedAccount}`;
+  const watsonsHistoryKey = `watsons_sim_attempts_${normalizedAccount}`;
 
   const initialMode: ChannelMode =
     lob === 'Chat' || lob === 'Email' || lob === 'Voice' ? lob : 'Voice';
@@ -626,17 +673,27 @@ export function SimulationsView({
     [isSroci]
   );
 
+  const accountScopeKey: ScenarioItem['accountScope'] = isSroci
+    ? 'SROCI'
+    : isWatsons
+    ? 'WATSONS'
+    : 'SPAVI';
+
   const accountScenarios = useMemo(
-    () => SCENARIOS.filter((s) => s.accountScope === (isSroci ? 'SROCI' : 'SPAVI')),
-    [isSroci]
+    () => SCENARIOS.filter((s) => s.accountScope === accountScopeKey),
+    [accountScopeKey]
   );
 
   const [mode, setMode] = useState<ChannelMode>(initialMode);
   const [topic, setTopic] = useState<TopicFilter>('All');
   const [selectedId, setSelectedId] = useState<string>(accountScenarios[0]?.id ?? '');
   const [practicedIds, setPracticedIds] = useState<string[]>(() => {
-    if (!isSroci) return [];
-    return readPersistedSrociState(simStorageKey)?.practicedIds ?? [];
+    if (isSroci) return readPersistedSrociState(simStorageKey)?.practicedIds ?? [];
+    if (isWatsons) {
+      const history = readPersistedWatsonsHistory(watsonsHistoryKey);
+      return Array.from(new Set(history.filter((h) => h.passed).map((h) => h.scenarioId)));
+    }
+    return [];
   });
   const [notesById, setNotesById] = useState<Record<string, string>>(() => {
     if (!isSroci) return {};
@@ -646,6 +703,14 @@ export function SimulationsView({
     CHAT_SIMULATION_PROMPTS[0].id
   );
   const [showInteractiveSim, setShowInteractiveSim] = useState<boolean>(isSroci);
+
+  // Watsons interactive runner & history state
+  const [watsonsAttempts, setWatsonsAttempts] = useState<Record<string, LiveAttemptState>>({});
+  const [watsonsHistory, setWatsonsHistory] = useState<WatsonsSimulationAttempt[]>(() =>
+    isWatsons ? readPersistedWatsonsHistory(watsonsHistoryKey) : []
+  );
+  const [watsonsTimerRunning, setWatsonsTimerRunning] = useState<boolean>(false);
+  const [watsonsSubmittedMsg, setWatsonsSubmittedMsg] = useState<string | null>(null);
 
   const [srociSubView, setSrociSubView] = useState<SrociSubView>('cards');
   const [activeStageId, setActiveStageId] = useState<SrociStageId>('ramp_check');
@@ -681,7 +746,7 @@ export function SimulationsView({
     setShowInteractiveSim(isSroci);
     setSrociSubView('cards');
     const firstForAccount = SCENARIOS.find(
-      (s) => s.accountScope === (isSroci ? 'SROCI' : 'SPAVI')
+      (s) => s.accountScope === accountScopeKey
     );
     if (firstForAccount) {
       setSelectedId(firstForAccount.id);
@@ -696,7 +761,15 @@ export function SimulationsView({
       setDynamicXp(saved?.dynamicXp ?? 0);
       setXpStreak(saved?.xpStreak ?? 0);
     }
-  }, [isSroci, initialMode, simStorageKey]);
+
+    if (isWatsons) {
+      const savedHistory = readPersistedWatsonsHistory(watsonsHistoryKey);
+      setWatsonsHistory(savedHistory);
+      setPracticedIds(
+        Array.from(new Set(savedHistory.filter((h) => h.passed).map((h) => h.scenarioId)))
+      );
+    }
+  }, [isSroci, isWatsons, accountScopeKey, initialMode, simStorageKey, watsonsHistoryKey]);
 
   useEffect(() => {
     if (!isSroci) return;
@@ -723,6 +796,18 @@ export function SimulationsView({
     dynamicXp,
     xpStreak,
   ]);
+
+  useEffect(() => {
+    if (!isWatsons) return;
+    try {
+      window.localStorage.setItem(watsonsHistoryKey, JSON.stringify(watsonsHistory));
+    } catch {
+      // Ignore storage quota or private-mode errors
+    }
+    if (onWatsonsTelemetryChange) {
+      onWatsonsTelemetryChange(summarizeWatsonsAttempts(watsonsHistory));
+    }
+  }, [isWatsons, watsonsHistoryKey, watsonsHistory, onWatsonsTelemetryChange]);
 
   useEffect(() => {
     if (!isSroci || !onTelemetryChange) return;
@@ -782,6 +867,126 @@ export function SimulationsView({
     filteredScenarios[0] ??
     accountScenarios[0] ??
     SCENARIOS[0];
+
+  const activeWatsonsScenario = useMemo(
+    () =>
+      isWatsons
+        ? WATSONS_SCENARIOS.find((w) => w.id === activeScenario.id) ??
+          WATSONS_SCENARIOS[0]
+        : null,
+    [isWatsons, activeScenario.id]
+  );
+
+  const activeWatsonsAttempt: LiveAttemptState = useMemo(() => {
+    if (!activeWatsonsScenario) return createInitialWatsonsAttempt();
+    return watsonsAttempts[activeWatsonsScenario.id] ?? createInitialWatsonsAttempt();
+  }, [activeWatsonsScenario, watsonsAttempts]);
+
+  const activeWatsonsScore = useMemo(() => {
+    if (!activeWatsonsScenario) return null;
+    return evaluateWatsonsAttempt(activeWatsonsScenario, activeWatsonsAttempt);
+  }, [activeWatsonsScenario, activeWatsonsAttempt]);
+
+  // 1-second hold / SLA timer for Watsons
+  useEffect(() => {
+    if (!isWatsons || !activeWatsonsScenario || !watsonsTimerRunning) return;
+    const id = window.setInterval(() => {
+      setWatsonsAttempts((prev) => {
+        const current = prev[activeWatsonsScenario.id] ?? createInitialWatsonsAttempt();
+        return {
+          ...prev,
+          [activeWatsonsScenario.id]: {
+            ...current,
+            holdElapsedSec: current.holdElapsedSec + 1,
+          },
+        };
+      });
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [isWatsons, activeWatsonsScenario, watsonsTimerRunning]);
+
+  // Reset timer running indicator when switching Watsons scenarios
+  useEffect(() => {
+    setWatsonsTimerRunning(false);
+    setWatsonsSubmittedMsg(null);
+  }, [activeScenario.id]);
+
+  const updateWatsonsAttempt = (patch: Partial<LiveAttemptState>) => {
+    if (!activeWatsonsScenario) return;
+    setWatsonsAttempts((prev) => {
+      const current = prev[activeWatsonsScenario.id] ?? createInitialWatsonsAttempt();
+      return {
+        ...prev,
+        [activeWatsonsScenario.id]: {
+          ...current,
+          ...patch,
+        },
+      };
+    });
+  };
+
+  const handleInsertWatsonsSnippet = (
+    snippet: string,
+    flags?: Partial<Pick<LiveAttemptState, 'secondHoldSpielSent' | 'preClosingSent' | 'teleconsultIncluded'>>
+  ) => {
+    const trimmed = activeWatsonsAttempt.draftReply.trim();
+    const nextReply = trimmed ? `${trimmed}\n${snippet}` : snippet;
+    updateWatsonsAttempt({
+      draftReply: nextReply,
+      ...flags,
+    });
+  };
+
+  const handleSubmitWatsonsAttempt = () => {
+    if (!activeWatsonsScenario) return;
+    setWatsonsTimerRunning(false);
+
+    const nextAttemptState: LiveAttemptState = {
+      ...activeWatsonsAttempt,
+      turnsCompleted: Math.max(activeWatsonsAttempt.turnsCompleted, 1),
+    };
+    const finalScore = evaluateWatsonsAttempt(activeWatsonsScenario, nextAttemptState);
+    const passed =
+      !finalScore.autoFailTriggered && finalScore.score >= WATSONS_PASS_THRESHOLD;
+
+    updateWatsonsAttempt({ turnsCompleted: nextAttemptState.turnsCompleted });
+
+    const newRecord: WatsonsSimulationAttempt = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      scenarioId: activeWatsonsScenario.id,
+      title: activeWatsonsScenario.title,
+      channel: activeWatsonsScenario.channel,
+      topic: activeWatsonsScenario.topic,
+      score: finalScore.score,
+      passed,
+      autoFail: finalScore.autoFailTriggered,
+      completedAt: new Date().toISOString(),
+    };
+
+    setWatsonsHistory((prev) => [newRecord, ...prev]);
+
+    if (passed && !practicedIds.includes(activeWatsonsScenario.id)) {
+      setPracticedIds((prev) => [...prev, activeWatsonsScenario.id]);
+    }
+
+    setWatsonsSubmittedMsg(
+      finalScore.autoFailTriggered
+        ? `Attempt recorded: ${finalScore.score}% — Failed (critical QA markdown missed).`
+        : passed
+        ? `Attempt passed: ${finalScore.score}% (${finalScore.earnedPoints}/${finalScore.totalPoints} pts).`
+        : `Attempt recorded: ${finalScore.score}% — Below ${WATSONS_PASS_THRESHOLD}% target.`
+    );
+  };
+
+  const handleResetWatsonsAttempt = () => {
+    if (!activeWatsonsScenario) return;
+    setWatsonsTimerRunning(false);
+    setWatsonsSubmittedMsg(null);
+    setWatsonsAttempts((prev) => ({
+      ...prev,
+      [activeWatsonsScenario.id]: createInitialWatsonsAttempt(),
+    }));
+  };
 
   const activeChatPrompt =
     CHAT_SIMULATION_PROMPTS.find((p) => p.id === selectedChatPromptId) ??
@@ -944,22 +1149,49 @@ export function SimulationsView({
     return SROCI_PIPELINE_STAGES;
   }, [srociSubView]);
 
+  const formatTimer = (sec: number) => {
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  };
+
   return (
     <div className="space-y-5">
       <div className="glass-card p-5 flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">
-            {isSroci ? 'SROCI Recruitment Simulations' : 'Simulations'}
+            {isSroci
+              ? 'SROCI Recruitment Simulations'
+              : isWatsons
+              ? 'WATSONS QA Simulations'
+              : 'Simulations'}
           </h1>
           <p className="text-sm text-slate-600">
             {normalizedAccount} •{' '}
             {isSroci
               ? 'Ramp Check, Job Posting, Prescreening, Validation, Walk-In & Client Tracker across Voice, Chat, and Email'
+              : isWatsons
+              ? 'Voice (Hotline), Chat (Live Chat), & Email (Ticketing) • Real-time QA markdown rubric scoring'
               : 'Voice, Chat, or Email practice • Self-paced proficiency (no grading)'}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          {isWatsons && activeWatsonsScore && (
+            <div
+              className={`glass-card px-4 py-1.5 text-xs font-bold border ${
+                activeWatsonsScore.score >= WATSONS_PASS_THRESHOLD &&
+                !activeWatsonsScore.autoFailTriggered
+                  ? 'text-emerald-900 border-emerald-400/70 bg-emerald-50/70'
+                  : activeWatsonsScore.autoFailTriggered
+                  ? 'text-rose-900 border-rose-400/70 bg-rose-50/70'
+                  : 'text-purple-950 border-white/80'
+              }`}
+            >
+              Live Score: {activeWatsonsScore.score}% ({activeWatsonsScore.earnedPoints}/
+              {activeWatsonsScore.totalPoints} pts)
+            </div>
+          )}
           {isSroci && (
             <button
               type="button"
@@ -1359,6 +1591,7 @@ export function SimulationsView({
             <div>
               <div className="text-xs font-semibold uppercase tracking-wide text-[#6b3be0]">
                 {activeScenario.channel} • {activeScenario.topic} • ~{activeScenario.estimatedMinutes} Min Practice
+                {activeWatsonsScenario ? ` • ${activeWatsonsScenario.tenureStage}` : ''}
               </div>
               <h2 className="text-xl font-bold text-slate-900 mt-1">
                 {activeScenario.title}
@@ -1383,9 +1616,288 @@ export function SimulationsView({
               Scenario Situation
             </div>
             <p className="text-sm text-slate-700">{activeScenario.situation}</p>
+            {activeWatsonsScenario && (
+              <div className="mt-3 space-y-2 border-t border-white/70 pt-3">
+                <div className="text-[11px] font-semibold uppercase tracking-wide text-[#6b3be0]">
+                  Customer Context: {activeWatsonsScenario.callerOrCustomer.name} •{' '}
+                  {activeWatsonsScenario.callerOrCustomer.orderId} •{' '}
+                  {activeWatsonsScenario.callerOrCustomer.mod}
+                </div>
+                {activeWatsonsScenario.customerTurns.map((turn, i) => (
+                  <div
+                    key={turn}
+                    className="rounded-xl bg-white/75 border border-white px-3 py-2 text-xs text-slate-800"
+                  >
+                    <span className="font-semibold text-purple-950">Turn {i + 1}:</span>{' '}
+                    “{turn}”
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
-          {!isSroci && mode === 'Chat' && (
+          {isWatsons && activeWatsonsScenario && activeWatsonsScore && (
+            <div className="space-y-4">
+              {/* Hold / SLA Clock & Quick Spiel Actions */}
+              <div className="glass-card p-4 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <div
+                    className={`rounded-xl px-3 py-1.5 text-sm font-mono font-bold border ${
+                      activeWatsonsAttempt.holdElapsedSec >
+                        activeWatsonsScenario.holdLimitSeconds &&
+                      !activeWatsonsAttempt.secondHoldSpielSent
+                        ? 'bg-rose-50 border-rose-400 text-rose-800'
+                        : 'bg-white/80 border-white text-slate-900'
+                    }`}
+                  >
+                    {formatTimer(activeWatsonsAttempt.holdElapsedSec)} /{' '}
+                    {formatTimer(activeWatsonsScenario.holdLimitSeconds)}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setWatsonsTimerRunning((prev) => !prev)}
+                    className="glass-btn rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-800 cursor-pointer"
+                  >
+                    {watsonsTimerRunning ? 'Pause Hold Timer' : 'Start Hold Timer'}
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleInsertWatsonsSnippet(WATSONS_HOLD_SPIEL_SNIPPET, {
+                        secondHoldSpielSent: true,
+                      })
+                    }
+                    className={`rounded-xl px-3 py-1.5 text-xs font-semibold border cursor-pointer transition ${
+                      activeWatsonsAttempt.secondHoldSpielSent
+                        ? 'bg-emerald-600 text-white border-white/40'
+                        : 'glass-btn text-slate-800'
+                    }`}
+                  >
+                    {activeWatsonsAttempt.secondHoldSpielSent
+                      ? '2nd Hold Spiel Sent ✓'
+                      : 'Send 2nd Hold Spiel'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleInsertWatsonsSnippet(WATSONS_PRE_CLOSE_SNIPPET, {
+                        preClosingSent: true,
+                      })
+                    }
+                    className={`rounded-xl px-3 py-1.5 text-xs font-semibold border cursor-pointer transition ${
+                      activeWatsonsAttempt.preClosingSent
+                        ? 'bg-emerald-600 text-white border-white/40'
+                        : 'glass-btn text-slate-800'
+                    }`}
+                  >
+                    {activeWatsonsAttempt.preClosingSent
+                      ? 'Pre-Close Sent ✓'
+                      : 'Send Pre-Close'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleInsertWatsonsSnippet(WATSONS_TELECONSULT_SNIPPET, {
+                        teleconsultIncluded: true,
+                      })
+                    }
+                    className={`rounded-xl px-3 py-1.5 text-xs font-semibold border cursor-pointer transition ${
+                      activeWatsonsAttempt.teleconsultIncluded
+                        ? 'bg-emerald-600 text-white border-white/40'
+                        : 'glass-btn text-slate-800'
+                    }`}
+                  >
+                    {activeWatsonsAttempt.teleconsultIncluded
+                      ? 'Teleconsult Included ✓'
+                      : 'Insert FREE Teleconsult'}
+                  </button>
+                </div>
+              </div>
+
+              {/* Interactive AI Voice Caller (Voice Mode Only) */}
+              {activeWatsonsScenario.channel === 'Voice' && (
+                <WatsonsVoiceCharacterSim
+                  scenario={activeWatsonsScenario}
+                  attempt={activeWatsonsAttempt}
+                  onUpdateAttempt={updateWatsonsAttempt}
+                  onAppendDraftReply={handleInsertWatsonsSnippet}
+                />
+              )}
+
+              {/* SAP CS Cloud Quick-Log Strip */}
+              <div className="glass-card p-4 space-y-3">
+                <div className="text-xs font-semibold uppercase tracking-wide text-[#6b3be0]">
+                  SAP CS Cloud Quick-Log
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Full Name Verified
+                    </label>
+                    <input
+                      type="text"
+                      value={activeWatsonsAttempt.verifiedFullName}
+                      onChange={(e) =>
+                        updateWatsonsAttempt({ verifiedFullName: e.target.value })
+                      }
+                      placeholder={activeWatsonsScenario.callerOrCustomer.name}
+                      className="w-full rounded-xl bg-white/80 border border-white px-3 py-1.5 text-xs text-slate-900 focus:border-[#7e4cf6] focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Category Tag *
+                    </label>
+                    <select
+                      value={activeWatsonsAttempt.selectedCategory}
+                      onChange={(e) =>
+                        updateWatsonsAttempt({
+                          selectedCategory: e.target.value as WatsonsCategoryTag | '',
+                        })
+                      }
+                      className="w-full rounded-xl bg-white/80 border border-white px-3 py-1.5 text-xs text-slate-900 focus:border-[#7e4cf6] focus:outline-none"
+                    >
+                      <option value="">Select category…</option>
+                      {WATSONS_CATEGORY_TAGS.map((tag) => (
+                        <option key={tag} value={tag}>
+                          {tag}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Order Number *
+                    </label>
+                    <input
+                      type="text"
+                      value={activeWatsonsAttempt.orderNumber}
+                      onChange={(e) =>
+                        updateWatsonsAttempt({ orderNumber: e.target.value })
+                      }
+                      placeholder={activeWatsonsScenario.callerOrCustomer.orderId}
+                      className="w-full rounded-xl bg-white/80 border border-white px-3 py-1.5 text-xs text-slate-900 focus:border-[#7e4cf6] focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Mode of Delivery (MOD)
+                    </label>
+                    <input
+                      type="text"
+                      value={activeWatsonsAttempt.modValue}
+                      onChange={(e) =>
+                        updateWatsonsAttempt({ modValue: e.target.value })
+                      }
+                      placeholder={activeWatsonsScenario.callerOrCustomer.mod}
+                      className="w-full rounded-xl bg-white/80 border border-white px-3 py-1.5 text-xs text-slate-900 focus:border-[#7e4cf6] focus:outline-none"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Notes / First Line Notes (Action Taken)
+                  </label>
+                  <input
+                    type="text"
+                    value={activeWatsonsAttempt.notesText}
+                    onChange={(e) =>
+                      updateWatsonsAttempt({ notesText: e.target.value })
+                    }
+                    placeholder="Summarize verification, status checked, and next steps..."
+                    className="w-full rounded-xl bg-white/80 border border-white px-3 py-1.5 text-xs text-slate-900 focus:border-[#7e4cf6] focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              {/* Agent Response Composer */}
+              <div className="glass-card p-4 space-y-2.5">
+                <label className="block text-xs font-semibold text-slate-800">
+                  Draft {activeWatsonsScenario.channel} Response
+                </label>
+                <textarea
+                  rows={4}
+                  value={activeWatsonsAttempt.draftReply}
+                  onChange={(e) =>
+                    updateWatsonsAttempt({ draftReply: e.target.value })
+                  }
+                  placeholder="Write your customer response here or use the quick spiel buttons above..."
+                  className="w-full rounded-xl bg-white/80 border border-white p-3 text-sm text-slate-900 placeholder:text-slate-500 focus:border-[#7e4cf6] focus:outline-none"
+                />
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleSubmitWatsonsAttempt}
+                      className="rounded-xl bg-[#7e4cf6] hover:bg-[#6b3be0] px-4 py-2 text-xs font-semibold text-white border border-white/35 transition cursor-pointer"
+                    >
+                      Submit &amp; Score Attempt
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleResetWatsonsAttempt}
+                      className="glass-btn rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 cursor-pointer"
+                    >
+                      Reset Attempt
+                    </button>
+                  </div>
+                  {watsonsSubmittedMsg && (
+                    <span className="text-xs font-semibold text-purple-950">
+                      {watsonsSubmittedMsg}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {/* Live Rubric Feedback */}
+              <div className="glass-card p-4 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold uppercase tracking-wide text-slate-700">
+                    Real-Time QA Markdown Rubric
+                  </span>
+                  <span className="text-xs font-bold text-slate-900">
+                    {activeWatsonsScore.score}% •{' '}
+                    {activeWatsonsScore.passedChecks.length}/
+                    {activeWatsonsScenario.rubric.length} Passed
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                  {activeWatsonsScenario.rubric.map((item) => {
+                    const passed = activeWatsonsScore.passedChecks.includes(item.id);
+                    return (
+                      <div
+                        key={item.id}
+                        className={`rounded-xl border px-3 py-2 text-xs flex items-start justify-between gap-2 ${
+                          passed
+                            ? 'bg-emerald-50/80 border-emerald-300 text-emerald-950'
+                            : 'bg-white/75 border-white text-slate-800'
+                        }`}
+                      >
+                        <div>
+                          <div className="font-semibold">
+                            {passed ? '✓ ' : '○ '}
+                            {item.label}
+                          </div>
+                          <div className="text-[10px] opacity-80">
+                            {item.markdownRef}
+                            {item.critical ? ' • Critical' : ''}
+                          </div>
+                        </div>
+                        <span className="shrink-0 font-bold">
+                          {passed ? `+${item.points}` : `-${item.points}`}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {!isSroci && !isWatsons && mode === 'Chat' && (
             <div className="space-y-3">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-xs font-semibold text-slate-700">
